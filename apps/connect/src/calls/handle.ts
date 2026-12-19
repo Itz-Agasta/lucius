@@ -1,0 +1,168 @@
+import { kvs } from "@forge/kvs";
+import {
+  ConnectRequest,
+  type LineSnapshot,
+  normalizePhone,
+  storageKey,
+  withinCallWindow,
+} from "@lucius/domain";
+import { addComment, loadPo, textAdf, webTriggerUrl } from "../jira.ts";
+import { createPhoneCall } from "../providers/retell.ts";
+import { claimRequest, releaseRequest, reserveContactCall } from "../requests.ts";
+import { getSettings } from "../settings.ts";
+
+const CALL_TTL = { ttl: { unit: "DAYS", value: 14 } } as const;
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** An IANA zone we can format in, or null when it is missing or not a zone. */
+function ianaZone(zone: string | null | undefined): string | null {
+  if (!zone) return null;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+    return zone;
+  } catch {
+    return null;
+  }
+}
+
+function callVariables(
+  request: ConnectRequest,
+  poNumber: string,
+  lines: LineSnapshot[],
+): Record<string, string> {
+  const details = lines
+    .map(
+      (line) =>
+        `line ${line.lineNo}: ${line.partNumber} "${line.description}", ${line.qtyOrdered} ${line.uom}, promised ${line.promised ?? "no date"}`,
+    )
+    .join("; ");
+  return {
+    po_number: poNumber,
+    supplier_name: request.supplier?.name ?? "the supplier",
+    contact_name: request.supplier?.contactName ?? "there",
+    reason: request.reason,
+    line_details: details,
+  };
+}
+
+/** Places the call for one request, or explains on the PO why it did not. */
+export async function handleCall(
+  poKey: string,
+  request: ConnectRequest,
+  source: "call" | "quote" = "call",
+): Promise<void> {
+  const settings = await getSettings();
+  const phone = normalizePhone(request.supplier?.phone ?? settings.testPhone ?? "");
+  const now = new Date();
+
+  if (!phone) {
+    if (await claimRequest(request.id)) {
+      await addComment(
+        poKey,
+        textAdf(
+          `I could not place the call for ${request.id}: no supplier phone number is known. Set a test phone on the Connect admin page or include one in the request.`,
+        ),
+      );
+    }
+    return;
+  }
+
+  // Never silently assume UTC: that could dial the supplier in the middle of their night.
+  const timezone = ianaZone(request.supplier?.timezone);
+  if (!timezone) {
+    console.log(
+      JSON.stringify({ po: poKey, request: request.id, skipped: "no supplier time zone" }),
+    );
+    return;
+  }
+  if (!withinCallWindow(now, timezone, settings.callWindow)) {
+    console.log(
+      JSON.stringify({ po: poKey, request: request.id, skipped: "outside call hours", timezone }),
+    );
+    return;
+  }
+
+  const loaded = await loadPo(poKey);
+  if (!loaded) {
+    if (await claimRequest(request.id)) {
+      await addComment(
+        poKey,
+        textAdf(
+          `I could not place the call for ${request.id}: the PO data is missing on this request.`,
+        ),
+      );
+    }
+    return;
+  }
+  const lines = loaded.lines.filter((line) => request.lineKeys.includes(line.key));
+  if (lines.length === 0) {
+    if (await claimRequest(request.id)) {
+      await addComment(
+        poKey,
+        textAdf(
+          `I could not place the call for ${request.id}: none of the requested lines exist on this PO.`,
+        ),
+      );
+    }
+    return;
+  }
+
+  if (!(await claimRequest(request.id))) return;
+  const slot = await reserveContactCall(phone, now, settings.perContactDailyCap);
+  if (slot !== "ok") {
+    await releaseRequest(request.id);
+    console.log(JSON.stringify({ po: poKey, request: request.id, skipped: slot }));
+    return;
+  }
+
+  try {
+    const { callId } = await createPhoneCall({
+      toNumber: phone,
+      webhookUrl: await webTriggerUrl("provider-callback"),
+      requestId: request.id,
+      metadata: { poKey, requestId: request.id, source },
+      variables: {
+        ...callVariables(request, loaded.po.poNumber, lines),
+        call_purpose:
+          source === "quote"
+            ? "Ask for a quote, availability and lead time for these parts"
+            : "Chase the promised shipping date",
+      },
+    });
+    try {
+      await kvs.set(
+        storageKey.call(callId),
+        { requestId: request.id, poKey, lineKeys: request.lineKeys, contactPhone: phone, source },
+        CALL_TTL,
+      );
+    } catch (err) {
+      // The call is already out; say so instead of pretending it failed.
+      console.error(
+        JSON.stringify({ po: poKey, request: request.id, callId, error: message(err) }),
+      );
+    }
+    console.log(JSON.stringify({ po: poKey, request: request.id, callId }));
+  } catch (err) {
+    console.error(JSON.stringify({ po: poKey, request: request.id, error: message(err) }));
+    await addComment(
+      poKey,
+      textAdf(`I could not place the call for ${request.id}: ${message(err)}`),
+    );
+  }
+}
+
+/** Asks the first alternate supplier with a usable number for a quote, reusing the call pipeline. */
+export async function handleQuote(poKey: string, request: ConnectRequest): Promise<void> {
+  const alternate = request.alternates?.find((alt) => normalizePhone(alt.phone));
+  if (!alternate) {
+    if (await claimRequest(request.id)) {
+      await addComment(
+        poKey,
+        textAdf(`I could not ask for a quote on ${request.id}: no alternate supplier is known.`),
+      );
+    }
+    return;
+  }
+  await handleCall(poKey, { ...request, supplier: alternate }, "quote");
+}

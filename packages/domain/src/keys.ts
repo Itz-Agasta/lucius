@@ -6,6 +6,8 @@ export const PROPERTY = {
   line: "lucius.line",
   request: "lucius.request",
   connect: "lucius.connect",
+  /** Supplier directory core mirrors for Connect (radar needs locations). */
+  suppliers: "lucius.suppliers",
 } as const;
 
 /** Forge storage keys. */
@@ -29,6 +31,10 @@ export const storageKey = {
   confirm: (token: string) => `confirm:${token}`,
   confirmUsed: (token: string) => `confirm-used:${token}`,
   connectHandled: (requestId: string) => `connect-handled:${requestId}`,
+  call: (callId: string) => `call:${callId}`,
+  contactCalls: (phone: string) => `contact-calls:${phone}`,
+  webhook: (event: string, callId: string) => `webhook:${event}:${callId}`,
+  radar: (supplierId: SupplierId, day: string) => `radar:${supplierId}:${day}`,
 } as const;
 
 /** Review card ids name the PO and the reply they came from, so cards list by PO. */
