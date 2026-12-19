@@ -40,7 +40,17 @@ export type { ChaseDecision, DueLine } from "./model/chase.ts";
 export { CONFIDENT, applyChanges, decide } from "./model/decide.ts";
 export { predictDate, recordPromise, recordReceipt, supplierDrift } from "./model/predict.ts";
 export type { Drift, OrderLine } from "./model/predict.ts";
-export { AffectedItem, HistoryEvent, ReviewCard, SlipResult, lineSlip } from "./model/plan.ts";
+export {
+  AffectedItem,
+  HistoryEvent,
+  PLAN_LABEL,
+  PlanKind,
+  ReviewCard,
+  SlipResult,
+  lineSlip,
+  planKindFromLabels,
+  planKindLabel,
+} from "./model/plan.ts";
 export type { BlockedItem } from "./model/plan.ts";
 export {
   LineProperty,
@@ -51,3 +61,41 @@ export {
   withinOrder,
 } from "./model/po.ts";
 export { Autonomy, Contact, Playbook, Supplier, autonomyFor } from "./model/supplier.ts";
+export {
+  DEMO_TEAMS,
+  DemoTeam,
+  GraphSpace,
+  TeamName,
+  WorkTeam,
+  teamFromLabels,
+  teamLabel,
+} from "./model/team.ts";
+export {
+  Scorecard,
+  ScorecardResult,
+  SupplierScore,
+  buildScorecard,
+  renderScorecardHtml,
+  scorecardPageTitle,
+  weekOf,
+} from "./model/scorecard.ts";
+export type { ScorecardInput, ScorecardLine } from "./model/scorecard.ts";
+export { SetupCheck, SetupCheckId, SetupChecklist, buildSetupChecklist } from "./model/setup.ts";
+export type { SetupCheckInput } from "./model/setup.ts";
+export {
+  PO_PROJECT_KEY,
+  PROCUREMENT_SERVICE_DESK_KEY,
+  SeedState,
+  SimulatorReplyView,
+} from "./model/demo.ts";
+export {
+  GraphTeam,
+  SPACES_BY_TEAM_QUERY,
+  TEAMS_BY_SPACE_QUERY,
+  connectionPageInfo,
+  jiraSpaceAri,
+  jiraWorkItemAri,
+  parseSpacesByTeam,
+  parseTeamsBySpace,
+  workTeams,
+} from "./graph/teams.ts";
